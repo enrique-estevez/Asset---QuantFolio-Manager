@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+ib_insync
+supabase
+pandas
+pydantic
+python-dotenv
+yfinance
+requests
+python-multipart

@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+.venv_new/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Environment variables
+.env
+.env.*
+
+# Node / Next.js
+quantfolio_frontend/node_modules/
+quantfolio_frontend/.next/
+quantfolio_frontend/out/
+quantfolio_frontend/build/
+quantfolio_frontend/coverage/
+quantfolio_frontend/.vercel
+quantfolio_frontend/*.tsbuildinfo
+quantfolio_frontend/next-env.d.ts
+
+# OS
+.DS_Store
+Thumbs.db
