@@ -39,13 +39,17 @@ class IBKRAdvisoryLayer:
             weight = item['weight'] / 100
             target_value = total_amount * weight
             
-            # Simulated price fetch if not live
-            price = 150.0 
+            price = None
             if self.connected:
                 contract = Stock(ticker, 'SMART', 'USD')
                 [ticker_data] = await self.ib.qualifyContractsAsync(contract)
                 price_data = await self.ib.reqTickersAsync(ticker_data)
-                price = price_data[0].marketPrice() if price_data[0].marketPrice() else price
+                live = price_data[0].marketPrice()
+                price = live if live and live == live else None  # reject NaN
+
+            if not price:
+                from data.market_data_service import MarketDataService
+                price = MarketDataService().get_current_price(ticker) or 150.0
             
             shares = int(target_value / price)
             proposals.append({

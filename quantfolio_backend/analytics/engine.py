@@ -37,10 +37,15 @@ class BacktestEngine:
         drawdown = (equity_curve - rolling_max) / rolling_max
         max_dd = drawdown.min()
         
+        equity_curve_records = [
+            {"date": str(idx.date() if hasattr(idx, "date") else idx), "value": round(float(val), 2)}
+            for idx, val in equity_curve.items()
+        ]
+
         return {
             "total_return": float(total_return),
             "sharpe_ratio": float(sharpe),
             "max_drawdown": float(max_dd),
-            "equity_curve": equity_curve.reset_index().to_dict(orient='records'),
+            "equity_curve": equity_curve_records,
             "daily_returns": port_returns.tolist()
         }
