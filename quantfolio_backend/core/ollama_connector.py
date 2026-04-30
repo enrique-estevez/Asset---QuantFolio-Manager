@@ -15,19 +15,29 @@ class OllamaConnector:
         self.base_url = base_url
         self.model = model
 
-    def generate_structured(self, prompt: str, schema: Type[BaseModel], images: list = None, temperature: float = 0.1) -> BaseModel:
+    _DEFAULT_SYSTEM_PROMPT = (
+        "You are a specialized OCR and financial data extractor. "
+        "Extract portfolio positions and weights accurately from the provided images. "
+        "Return ONLY valid JSON matching the schema."
+    )
+
+    def generate_structured(
+        self,
+        prompt: str,
+        schema: Type[BaseModel],
+        images: list = None,
+        temperature: float = 0.1,
+        system_prompt: str = None,
+    ) -> BaseModel:
         """
         Generates a structured output matching the provided Pydantic schema.
-        Supports multimodal input (images) for OCR/Scanner tasks.
+        Supports multimodal input (images) and a custom system prompt.
         """
-        logger.info(f"Sending structured vision request to Ollama ({self.model})...")
-        
+        logger.info(f"Sending structured request to Ollama ({self.model})...")
+
         json_schema = schema.model_json_schema()
-        
-        message = {
-            "role": "user",
-            "content": prompt
-        }
+
+        message: Dict[str, Any] = {"role": "user", "content": prompt}
         if images:
             message["images"] = images
 
@@ -36,15 +46,13 @@ class OllamaConnector:
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are a specialized OCR and financial data extractor. Extract portfolio positions and weights accurately from the provided images. Return ONLY valid JSON matching the schema."
+                    "content": system_prompt or self._DEFAULT_SYSTEM_PROMPT,
                 },
-                message
+                message,
             ],
             "format": json_schema,
             "stream": False,
-            "options": {
-                "temperature": temperature
-            }
+            "options": {"temperature": temperature},
         }
         
         try:

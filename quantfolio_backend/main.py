@@ -46,9 +46,14 @@ class ProfileRequest(BaseModel):
     geo: str
     capital: str
 
+class PortfolioAllocationItem(BaseModel):
+    ticker: str
+    weight: int
+    rationale: str
+
 class ProfileSuggestion(BaseModel):
     recommendation: str
-    portfolio: List[Dict[str, Any]]
+    portfolio: List[PortfolioAllocationItem]
 
 class SyncRequest(BaseModel):
     tickers: List[str]
@@ -218,26 +223,92 @@ async def upload_scanner(files: List[UploadFile] = File(...)):
         return OCRResponse(positions=[], confidence=0.0)
 
 
-@app.post("/api/v1/agent/profile-suggestion", response_model=ProfileSuggestion)
-def profile_suggestion(req: ProfileRequest):
-    # This would call an LLM with the defined system prompts (Phase 2)
+_ADVISOR_SYSTEM_PROMPT = """You are an elite Portfolio Manager and CFA-certified financial advisor.
+Build a personalized investment portfolio based on the investor profile provided.
+Rules:
+- Return 3 to 6 assets using real, tradeable tickers (ETFs preferred, individual stocks allowed).
+- Weights must be integers and sum exactly to 100.
+- Each asset must have a concise rationale (1 sentence).
+- Match risk strictly: conservative → bonds/dividend ETFs; aggressive → growth stocks/sector ETFs.
+- Return ONLY valid JSON matching the schema. No markdown, no explanations outside the JSON."""
+
+def _profile_fallback(req: ProfileRequest) -> ProfileSuggestion:
     recommendation = (
-        f"Basado en tu objetivo de '{req.purpose}' con un horizonte de '{req.horizon}' "
+        f"Basado en tu objetivo de '{req.purpose}' con horizonte '{req.horizon}' "
         f"y tolerancia '{req.risk}', hemos diseñado una propuesta equilibrada."
     )
-
-    if "Agresivo" in req.risk:
+    if "Agresivo" in req.risk or "50%" in req.risk:
         portfolio = [
-            {"ticker": "NVDA", "weight": 30, "rationale": "Liderazgo en IA y alto crecimiento"},
-            {"ticker": "TSLA", "weight": 20, "rationale": "Exposición a disrupción"},
-            {"ticker": "BTC", "weight": 10, "rationale": "Activo digital escaso"},
-            {"ticker": "QQQ",  "weight": 40, "rationale": "Indexado tecnológico"},
+            PortfolioAllocationItem(ticker="NVDA", weight=25, rationale="Liderazgo en IA y semiconductores de alto crecimiento"),
+            PortfolioAllocationItem(ticker="QQQ",  weight=35, rationale="Exposición diversificada al Nasdaq 100"),
+            PortfolioAllocationItem(ticker="TSLA", weight=15, rationale="Disrupción en energía y movilidad"),
+            PortfolioAllocationItem(ticker="BTC-USD", weight=10, rationale="Activo digital con oferta fija como cobertura"),
+            PortfolioAllocationItem(ticker="SMH",  weight=15, rationale="ETF de semiconductores para capturar ciclo de IA"),
         ]
     else:
         portfolio = [
-            {"ticker": "VTI",  "weight": 50, "rationale": "Mercado Total EE.UU."},
-            {"ticker": "VXUS", "weight": 20, "rationale": "Diversificación Internacional"},
-            {"ticker": "BND",  "weight": 30, "rationale": "Renta fija para estabilidad"},
+            PortfolioAllocationItem(ticker="VTI",  weight=45, rationale="Exposición total al mercado de EE.UU."),
+            PortfolioAllocationItem(ticker="VXUS", weight=20, rationale="Diversificación internacional en mercados desarrollados"),
+            PortfolioAllocationItem(ticker="BND",  weight=25, rationale="Renta fija de grado de inversión para estabilidad"),
+            PortfolioAllocationItem(ticker="GLD",  weight=10, rationale="Cobertura ante inflación y eventos de cola"),
         ]
-
     return ProfileSuggestion(recommendation=recommendation, portfolio=portfolio)
+
+
+@app.post("/api/v1/agent/profile-suggestion", response_model=ProfileSuggestion)
+def profile_suggestion(req: ProfileRequest):
+    prompt = (
+        f"Build an investment portfolio for this investor:\n"
+        f"- Purpose: {req.purpose}\n"
+        f"- Time horizon: {req.horizon}\n"
+        f"- Risk tolerance: {req.risk}\n"
+        f"- Geographic preference: {req.geo}\n"
+        f"- Initial capital: {req.capital}\n\n"
+        f"Return a short recommendation (1-2 sentences) and a portfolio list. "
+        f"Weights must sum to 100."
+    )
+    try:
+        connector = OllamaConnector()
+        return connector.generate_structured(
+            prompt,
+            ProfileSuggestion,
+            system_prompt=_ADVISOR_SYSTEM_PROMPT,
+            temperature=0.3,
+        )
+    except Exception as e:
+        print(f"Ollama profile suggestion failed, using fallback: {e}")
+        return _profile_fallback(req)
+
+
+@app.get("/api/v1/dashboard")
+def get_dashboard():
+    db = get_supabase()
+    bt_res = db.table("backtests").select("*").order("created_at", desc=True).limit(1).execute()
+    latest = bt_res.data[0] if bt_res.data else None
+
+    equity_curve: list = []
+    portfolio_value: Optional[float] = None
+    portfolio_pnl: Optional[float] = None
+    sharpe: Optional[float] = None
+    max_drawdown: Optional[float] = None
+
+    if latest:
+        equity_curve = latest.get("equity_curve") or []
+        sharpe = latest.get("sharpe_ratio")
+        max_drawdown = latest.get("max_drawdown")
+        if len(equity_curve) >= 2:
+            portfolio_value = equity_curve[-1]["value"]
+            portfolio_pnl = equity_curve[-1]["value"] - equity_curve[-2]["value"]
+        elif len(equity_curve) == 1:
+            portfolio_value = equity_curve[-1]["value"]
+
+    news = MarketDataService().get_market_news()
+
+    return {
+        "portfolio_value": portfolio_value,
+        "portfolio_pnl": portfolio_pnl,
+        "equity_curve": equity_curve,
+        "sharpe_ratio": sharpe,
+        "max_drawdown": max_drawdown,
+        "news": news,
+    }

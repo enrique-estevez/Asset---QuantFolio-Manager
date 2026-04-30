@@ -159,6 +159,28 @@ class MarketDataService:
             logger.warning(f"YFinance Error for {ticker}: {e}")
         return None
 
+    def get_market_news(self, tickers: List[str] = None, max_items: int = 5) -> List[Dict[str, Any]]:
+        """Fetches recent market headlines via yfinance."""
+        if tickers is None:
+            tickers = ["SPY", "QQQ", "GLD"]
+        seen: set = set()
+        news: List[Dict[str, Any]] = []
+        for ticker in tickers:
+            try:
+                raw = yf.Ticker(ticker).news or []
+                for item in raw:
+                    content = item.get("content") or {}
+                    title = content.get("title") or item.get("title", "")
+                    published = content.get("pubDate") or str(item.get("providerPublishTime", ""))
+                    if title and title not in seen:
+                        seen.add(title)
+                        news.append({"title": title, "published": published})
+            except Exception as e:
+                logger.warning(f"News fetch error for {ticker}: {e}")
+            if len(news) >= max_items:
+                break
+        return news[:max_items]
+
     def _get_hist_yf(self, ticker: str, days: int) -> List[Dict[str, Any]]:
         try:
             ticker_obj = yf.Ticker(ticker)
