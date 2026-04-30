@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional
 from dotenv import load_dotenv
 
 from core.ollama_connector import OllamaConnector
-from analytics.engine import BacktestEngine
+from analytics.engine import BacktestEngine, RiskEngine, MonteCarloEngine
 from data.market_data_service import MarketDataService
 from data.supabase_client import get_supabase, save_portfolio, get_portfolios, save_backtest
 
@@ -54,6 +54,13 @@ class PortfolioAllocationItem(BaseModel):
 class ProfileSuggestion(BaseModel):
     recommendation: str
     portfolio: List[PortfolioAllocationItem]
+
+class MonteCarloRequest(BaseModel):
+    items: List[PortfolioItem]
+    initial_capital: float = 100_000
+    horizon_years: float = 5.0
+    n_simulations: int = 1_000
+    target_capital: Optional[float] = None
 
 class SyncRequest(BaseModel):
     tickers: List[str]
@@ -200,6 +207,41 @@ def backtest_saved_portfolio(portfolio_id: str, initial_capital: float = 100000,
 
     save_backtest(portfolio_id, results, initial_capital)
     return results
+
+
+@app.post("/api/v1/risk")
+def run_risk_analysis(req: BacktestRequest):
+    items = [{"ticker": i.ticker, "weight": i.weight} for i in req.items]
+    # 5 years to maximise coverage of historical stress events
+    df, weights, failed = _build_prices_df(items, days=252 * 5)
+
+    if df is None:
+        raise HTTPException(status_code=422, detail=f"No price data: {failed}")
+
+    result = RiskEngine().analyze(df, weights)
+    result["failed_tickers"] = failed
+    return result
+
+
+@app.post("/api/v1/montecarlo")
+def run_monte_carlo(req: MonteCarloRequest):
+    items = [{"ticker": i.ticker, "weight": i.weight} for i in req.items]
+    # 3 years to estimate μ and σ
+    df, weights, failed = _build_prices_df(items, days=252 * 3)
+
+    if df is None:
+        raise HTTPException(status_code=422, detail=f"No price data: {failed}")
+
+    result = MonteCarloEngine().simulate(
+        df,
+        weights,
+        initial_capital=req.initial_capital,
+        horizon_years=req.horizon_years,
+        n_simulations=req.n_simulations,
+        target_capital=req.target_capital,
+    )
+    result["failed_tickers"] = failed
+    return result
 
 
 @app.post("/api/v1/scanner/upload", response_model=OCRResponse)
