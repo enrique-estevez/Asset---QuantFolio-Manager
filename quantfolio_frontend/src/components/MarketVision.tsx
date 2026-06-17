@@ -1,100 +1,143 @@
 "use client"
 
-import React, { useState } from 'react'
-import { Globe, TrendingUp, TrendingDown, Minus, Info, Search } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { Globe, TrendingUp, TrendingDown, Minus, Search, RefreshCw } from 'lucide-react'
 
-const marketSectors = [
-  { name: 'Tecnología', sentiment: 0.8, change: '+1.2%', val: 'Bullish' },
-  { name: 'Semiconductores', sentiment: 0.9, change: '+2.5%', val: 'Strong Bullish' },
-  { name: 'Energía', sentiment: -0.2, change: '-0.5%', val: 'Neutral/Bearish' },
-  { name: 'Salud', sentiment: 0.4, change: '+0.3%', val: 'Neutral' },
-  { name: 'Finanzas', sentiment: 0.3, change: '+0.1%', val: 'Neutral' },
-  { name: 'Consumo', sentiment: -0.4, change: '-1.2%', val: 'Bearish' }
-]
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'
+
+interface Sector {
+  name: string
+  etf: string
+  change: number
+  sentiment: number
+  label: string
+}
+
+interface Indicator { label: string; value: string }
+
+interface SentimentData {
+  sectors: Sector[]
+  indicators: Indicator[]
+  score: number
+  macro_summary: string
+  top_trends: string[]
+}
 
 export default function MarketVision() {
-  const [sentiment, setSentiment] = useState<any>(null)
+  const [data, setData] = useState<SentimentData | null>(null)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
-  const handleAnalize = async () => {
-    setLoading(false)
-    setSentiment({
-      macro: "El mercado se encuentra en un régimen de expansión impulsado por el gasto en infraestructura de IA, mitigando los temores de tipos de interés altos sostenidos.",
-      topTrends: ["Inferencia de IA en el edge", "Recuperación de cíclicos industriales", "Energía Nuclear para Datacenters"],
-      score: 0.65
-    })
+  const fetchSentiment = async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await fetch(`${API_URL}/api/v1/market/sentiment`)
+      if (!res.ok) throw new Error(await res.text())
+      setData(await res.json())
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Error desconocido')
+    } finally {
+      setLoading(false)
+    }
   }
+
+  useEffect(() => { fetchSentiment() }, [])
+
+  const sectorBg = (s: number) =>
+    s > 0.5 ? 'rgba(16,185,129,0.1)' : s < 0 ? 'rgba(239,68,68,0.1)' : 'var(--glass)'
+  const sectorBorder = (s: number) =>
+    s > 0.5 ? 'var(--secondary)' : s < 0 ? '#ef4444' : 'var(--border)'
+  const sectorColor = (s: number) =>
+    s > 0 ? 'var(--secondary)' : s < 0 ? '#ef4444' : 'var(--muted)'
 
   return (
     <div className="card" style={{ maxWidth: '1100px', margin: '2rem auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <Globe size={24} className="text-primary" />
-          <h3 style={{ margin: 0 }}>Visión de Mercado Global & Sentimiento</h3>
-          <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.25rem' }}>Monitorización en tiempo real de sentimiento del mercado, noticias globales y métricas macro.</p>
+          <div>
+            <h3 style={{ margin: 0 }}>Visión de Mercado Global & Sentimiento</h3>
+            <p style={{ fontSize: '0.8125rem', color: 'var(--muted)', marginTop: '0.25rem' }}>
+              Momentum sectorial real (1 mes) y métricas macro en vivo vía datos de mercado.
+            </p>
+          </div>
         </div>
-        <button className="btn btn-primary" onClick={handleAnalize}>
-          Actualizar Análisis Macro
+        <button className="btn btn-primary" onClick={fetchSentiment} disabled={loading}
+          style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <RefreshCw size={14} style={loading ? { animation: 'spin 1s linear infinite' } : {}} />
+          {loading ? 'Analizando...' : 'Actualizar Análisis Macro'}
         </button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem' }}>
-        <div className="card premium-card" style={{ gridColumn: 'span 2' }}>
-          <h4>Heatmap de Sentimiento Sectorial</h4>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginTop: '1.5rem' }}>
-            {marketSectors.map(s => (
-              <div 
-                key={s.name} 
-                style={{ 
-                  padding: '1.5rem', 
-                  borderRadius: '1rem', 
-                  background: s.sentiment > 0.5 ? 'rgba(16, 185, 129, 0.1)' : s.sentiment < 0 ? 'rgba(239, 68, 68, 0.1)' : 'var(--glass)',
-                  border: `1px solid ${s.sentiment > 0.5 ? 'var(--secondary)' : s.sentiment < 0 ? '#ef4444' : 'var(--border)'}`,
-                  textAlign: 'center'
-                }}
-              >
-                <p className="stat-label" style={{ color: 'white' }}>{s.name}</p>
-                <p style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0.5rem 0' }}>{s.change}</p>
-                <div style={{ fontSize: '0.75rem', color: s.sentiment > 0 ? 'var(--secondary)' : s.sentiment < 0 ? '#ef4444' : 'var(--muted)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
-                  {s.sentiment > 0 ? <TrendingUp size={14} /> : s.sentiment < 0 ? <TrendingDown size={14} /> : <Minus size={14} />}
-                  {s.val}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+      {error && <p style={{ color: '#ef4444', fontSize: '0.875rem', marginBottom: '1rem' }}>{error}</p>}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          <div className="card">
-            <h4>Señales IA Globales</h4>
-            <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {["Fear & Greed: 65 (Codicia)", "Volatilidad VIX: 13.5 (Baja)", "Rendimiento 10Y: 4.2%"].map(s => (
-                <div key={s} style={{ fontSize: '0.875rem', display: 'flex', justifyContent: 'space-between', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border)' }}>
-                  <span>{s.split(':')[0]}</span>
-                  <span style={{ fontWeight: 700 }}>{s.split(':')[1]}</span>
+      {loading && !data && (
+        <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--muted)' }}>
+          <RefreshCw size={32} style={{ animation: 'spin 1s linear infinite', color: 'var(--primary)', marginBottom: '1rem' }} />
+          <p>Obteniendo momentum sectorial y métricas macro...</p>
+        </div>
+      )}
+
+      {data && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem' }}>
+          {/* Sector heatmap */}
+          <div className="card premium-card" style={{ gridColumn: 'span 2' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <h4>Heatmap de Sentimiento Sectorial</h4>
+              <span style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                Score global: <strong style={{ color: sectorColor(data.score) }}>{data.score > 0 ? '+' : ''}{data.score}</strong>
+              </span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '1rem', marginTop: '1.5rem' }}>
+              {data.sectors.map(s => (
+                <div key={s.name} style={{ padding: '1.25rem', borderRadius: '1rem', background: sectorBg(s.sentiment), border: `1px solid ${sectorBorder(s.sentiment)}`, textAlign: 'center' }}>
+                  <p className="stat-label" style={{ color: 'white' }}>{s.name}</p>
+                  <p style={{ fontSize: '0.65rem', color: 'var(--muted)', margin: '0.1rem 0' }}>{s.etf}</p>
+                  <p style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0.5rem 0' }}>{s.change > 0 ? '+' : ''}{s.change}%</p>
+                  <div style={{ fontSize: '0.72rem', color: sectorColor(s.sentiment), display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                    {s.sentiment > 0 ? <TrendingUp size={13} /> : s.sentiment < 0 ? <TrendingDown size={13} /> : <Minus size={13} />}
+                    {s.label}
+                  </div>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="card" style={{ background: 'var(--primary-glow)', borderColor: 'var(--primary)' }}>
-            <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Search size={18} /> Resumen Estratégico IA</h4>
-            <p style={{ fontSize: '0.8125rem', marginTop: '1rem', lineHeight: '1.6' }}>
-              {sentiment ? sentiment.macro : "Haz clic en 'Actualizar' para que el CIO analice el contexto macro actual."}
-            </p>
-            {sentiment && (
-              <div style={{ marginTop: '1rem' }}>
-                <p className="stat-label" style={{ color: 'white', marginBottom: '0.5rem' }}>Tendencias Emergentes:</p>
-                {sentiment.topTrends.map((t: string) => (
-                  <div key={t} style={{ fontSize: '0.75rem', background: 'var(--background)', padding: '0.4rem 0.6rem', borderRadius: '4px', marginBottom: '0.4rem', border: '1px solid var(--border)' }}>
-                    • {t}
+          {/* Indicators + AI summary */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+            <div className="card">
+              <h4>Señales IA Globales</h4>
+              <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                {data.indicators.length === 0 && (
+                  <p style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>Indicadores macro no disponibles.</p>
+                )}
+                {data.indicators.map(ind => (
+                  <div key={ind.label} style={{ fontSize: '0.875rem', display: 'flex', justifyContent: 'space-between', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border)' }}>
+                    <span>{ind.label}</span>
+                    <span style={{ fontWeight: 700 }}>{ind.value}</span>
                   </div>
                 ))}
               </div>
-            )}
+            </div>
+
+            <div className="card" style={{ background: 'var(--primary-glow)', borderColor: 'var(--primary)' }}>
+              <h4 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Search size={18} /> Resumen Estratégico IA</h4>
+              <p style={{ fontSize: '0.8125rem', marginTop: '1rem', lineHeight: 1.6 }}>{data.macro_summary}</p>
+              {data.top_trends.length > 0 && (
+                <div style={{ marginTop: '1rem' }}>
+                  <p className="stat-label" style={{ color: 'white', marginBottom: '0.5rem' }}>Tendencias Emergentes:</p>
+                  {data.top_trends.map(t => (
+                    <div key={t} style={{ fontSize: '0.75rem', background: 'var(--background)', padding: '0.4rem 0.6rem', borderRadius: '4px', marginBottom: '0.4rem', border: '1px solid var(--border)' }}>
+                      • {t}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

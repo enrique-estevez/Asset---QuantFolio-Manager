@@ -1,7 +1,9 @@
 "use client"
 
-import React, { useState } from 'react'
-import { Send, User, ChevronRight, ChevronLeft, Target, Calendar, BarChart3, Globe, DollarSign, Loader2 } from 'lucide-react'
+import { useState } from 'react'
+import { Send, User, ChevronLeft, Target, Calendar, BarChart3, Globe, DollarSign, Loader2, Check } from 'lucide-react'
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'
 
 const steps = [
   { id: 'purpose', label: 'Propósito', icon: <Target size={18} />, question: "¿Cuál es el propósito principal de tu inversión?", options: ["Generar ingresos periódicos", "Crecimiento de capital a largo plazo", "Preservación de capital", "Especulación / Trading"] },
@@ -16,6 +18,9 @@ export default function InvestorProfile() {
   const [answers, setAnswers] = useState<any>({})
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState<any>(null)
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   const handleOptionSelect = (value: string) => {
     setAnswers({ ...answers, [steps[currentStep].id]: value })
@@ -30,28 +35,42 @@ export default function InvestorProfile() {
 
   const handleSubmit = async () => {
     setLoading(true)
+    setSaved(false)
+    setSaveError(null)
     try {
-      // API call to backend AI agent
-      const response = await fetch('http://localhost:8000/api/v1/agent/profile-suggestion', {
+      const response = await fetch(`${API_URL}/api/v1/agent/profile-suggestion`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(answers)
       })
+      if (!response.ok) throw new Error(await response.text())
       const data = await response.json()
       setResult(data)
     } catch (err) {
-      // Mock fallback for demo
-      setResult({
-        recommendation: "Basado en tu perfil de crecimiento a 7-15 años y tolerancia moderada, sugerimos una cartera 60/40 optimizada con sesgo en calidad.",
-        portfolio: [
-          { ticker: 'VTI', weight: 40, rationale: "Exposición total al mercado de EE.UU." },
-          { ticker: 'QQQ', weight: 20, rationale: "Tecnología y crecimiento" },
-          { ticker: 'BND', weight: 30, rationale: "Protección mediante bonos grado de inversión" },
-          { ticker: 'GLD', weight: 10, rationale: "Cobertura ante inflación y estrés" }
-        ]
-      })
+      setSaveError(err instanceof Error ? err.message : 'No se pudo generar la propuesta')
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleCreatePortfolio = async () => {
+    if (!result?.portfolio?.length) return
+    setSaving(true)
+    setSaveError(null)
+    try {
+      const items = result.portfolio.map((p: any) => ({ ticker: p.ticker, weight: p.weight }))
+      const purpose = answers.purpose ? `— ${answers.purpose}` : ''
+      const res = await fetch(`${API_URL}/api/v1/portfolios`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `Perfil IA ${purpose}`.trim(), items, method: 'AI_PROFILE' }),
+      })
+      if (!res.ok) throw new Error(await res.text())
+      setSaved(true)
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'No se pudo guardar la cartera')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -75,9 +94,22 @@ export default function InvestorProfile() {
           ))}
         </div>
         
+        {saveError && <p style={{ color: '#ef4444', fontSize: '0.8125rem', marginBottom: '1rem' }}>{saveError}</p>}
+
         <div style={{ display: 'flex', gap: '1rem' }}>
-          <button className="btn btn-primary" style={{ flex: 1 }}>Crear esta cartera</button>
-          <button className="btn" style={{ flex: 1 }} onClick={() => setResult(null)}>Repetir Cuestionario</button>
+          <button
+            className="btn btn-primary"
+            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', opacity: saved ? 0.7 : 1 }}
+            onClick={handleCreatePortfolio}
+            disabled={saving || saved}
+          >
+            {saving
+              ? <><Loader2 className="animate-spin" size={16} /> Guardando...</>
+              : saved
+                ? <><Check size={16} /> Cartera guardada</>
+                : 'Crear esta cartera'}
+          </button>
+          <button className="btn" style={{ flex: 1 }} onClick={() => { setResult(null); setSaved(false); setSaveError(null) }}>Repetir Cuestionario</button>
         </div>
       </div>
     )
@@ -128,10 +160,12 @@ export default function InvestorProfile() {
         )}
       </div>
 
+      {saveError && <p style={{ color: '#ef4444', fontSize: '0.8125rem', marginTop: '1rem' }}>{saveError}</p>}
+
       <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '2.5rem' }}>
-        <button 
-          className="btn" 
-          disabled={currentStep === 0} 
+        <button
+          className="btn"
+          disabled={currentStep === 0}
           onClick={() => setCurrentStep(currentStep - 1)}
           style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}
         >

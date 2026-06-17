@@ -546,6 +546,144 @@ def profile_suggestion(req: ProfileRequest):
         return _profile_fallback(req)
 
 
+# ── Market Vision (sector sentiment + macro) ──────────────────────────────────
+
+_SENTIMENT_SECTORS = {
+    "Tecnología": "XLK",
+    "Semiconductores": "SMH",
+    "Energía": "XLE",
+    "Salud": "XLV",
+    "Finanzas": "XLF",
+    "Consumo": "XLY",
+    "Industrial": "XLI",
+    "Real Estate": "IYR",
+}
+
+
+class MacroNarrative(BaseModel):
+    macro_summary: str
+    top_trends: List[str]
+
+
+_MACRO_SYSTEM_PROMPT = """You are the Chief Investment Officer of a quantitative asset manager.
+Given current sector momentum and macro indicators, write a concise market read.
+Rules:
+- macro_summary: 2-3 sentences in Spanish describing the current market regime and what is driving it.
+- top_trends: exactly 3 short emerging investment themes in Spanish (max 6 words each).
+- Be specific and grounded in the data provided. Return ONLY valid JSON matching the schema."""
+
+
+def _index_last_close(symbol: str) -> Optional[float]:
+    """Fetch the latest close of an index/ticker directly via yfinance."""
+    try:
+        hist = yf.Ticker(symbol).history(period="5d")
+        if not hist.empty:
+            return float(hist["Close"].iloc[-1])
+    except Exception as e:
+        print(f"Index fetch failed for {symbol}: {e}")
+    return None
+
+
+def _sentiment_label(s: float) -> str:
+    if s >= 0.6:
+        return "Strong Bullish"
+    if s >= 0.2:
+        return "Bullish"
+    if s > -0.2:
+        return "Neutral"
+    if s > -0.6:
+        return "Bearish"
+    return "Strong Bearish"
+
+
+def _macro_fallback(sectors: list, score: float, vix: Optional[float]) -> MacroNarrative:
+    top = max(sectors, key=lambda s: s["sentiment"]) if sectors else None
+    bottom = min(sectors, key=lambda s: s["sentiment"]) if sectors else None
+    regime = "expansión" if score > 0.2 else "contracción" if score < -0.2 else "lateral / mixto"
+    vix_txt = (
+        f"con una volatilidad implícita {'baja' if vix and vix < 18 else 'elevada' if vix and vix > 25 else 'moderada'}"
+        f" (VIX {vix:.1f})" if vix else "con volatilidad moderada"
+    )
+    summary = (
+        f"El mercado se encuentra en un régimen {regime} {vix_txt}. "
+        f"{top['name']} lidera el momentum sectorial ({top['change']:+.1f}% en 1 mes), "
+        f"mientras que {bottom['name']} muestra la mayor debilidad ({bottom['change']:+.1f}%)."
+        if top and bottom else
+        f"El mercado se encuentra en un régimen {regime} {vix_txt}."
+    )
+    return MacroNarrative(
+        macro_summary=summary,
+        top_trends=[
+            "Infraestructura de IA y datacenters",
+            "Rotación hacia sectores defensivos" if score < 0 else "Apetito por riesgo en crecimiento",
+            "Sensibilidad a tipos de interés",
+        ],
+    )
+
+
+@app.get("/api/v1/market/sentiment")
+def market_sentiment():
+    service = MarketDataService()
+    sectors = []
+
+    for name, etf in _SENTIMENT_SECTORS.items():
+        hist = service.get_historical_prices(etf, 30)
+        if not hist or len(hist) < 2:
+            continue
+        p0, p1 = float(hist[0]["close"]), float(hist[-1]["close"])
+        change = (p1 / p0 - 1) * 100 if p0 > 0 else 0.0
+        sentiment = max(-1.0, min(1.0, change / 5.0))
+        sectors.append({
+            "name": name,
+            "etf": etf,
+            "change": round(change, 2),
+            "sentiment": round(sentiment, 2),
+            "label": _sentiment_label(sentiment),
+        })
+
+    score = round(sum(s["sentiment"] for s in sectors) / len(sectors), 2) if sectors else 0.0
+
+    # Macro indicators
+    vix = _index_last_close("^VIX")
+    tnx = _index_last_close("^TNX")
+    if tnx and tnx > 20:  # ^TNX is sometimes scaled x10
+        tnx = tnx / 10
+    fear_greed = round(max(5, min(95, 100 - vix * 2.5))) if vix else None
+
+    indicators = []
+    if fear_greed is not None:
+        fg_label = "Codicia" if fear_greed >= 55 else "Miedo" if fear_greed <= 45 else "Neutral"
+        indicators.append({"label": "Fear & Greed", "value": f"{fear_greed} ({fg_label})"})
+    if vix is not None:
+        vix_label = "Baja" if vix < 18 else "Alta" if vix > 25 else "Media"
+        indicators.append({"label": "Volatilidad VIX", "value": f"{vix:.1f} ({vix_label})"})
+    if tnx is not None:
+        indicators.append({"label": "Rendimiento 10Y", "value": f"{tnx:.2f}%"})
+
+    # AI macro narrative with deterministic fallback
+    try:
+        prompt = (
+            f"Sector momentum (1-month % change): "
+            + ", ".join(f"{s['name']} {s['change']:+.1f}%" for s in sectors) + ". "
+            f"Aggregate sentiment score: {score} (range -1 to 1). "
+            f"VIX: {vix}. 10Y yield: {tnx}%."
+        )
+        narrative = OllamaConnector().generate_structured(
+            prompt, MacroNarrative, system_prompt=_MACRO_SYSTEM_PROMPT, temperature=0.4
+        )
+    except Exception as e:
+        print(f"Ollama macro narrative failed, using fallback: {e}")
+        narrative = _macro_fallback(sectors, score, vix)
+
+    return {
+        "sectors": sectors,
+        "indicators": indicators,
+        "score": score,
+        "macro_summary": narrative.macro_summary,
+        "top_trends": narrative.top_trends,
+    }
+
+
 @app.get("/api/v1/dashboard")
 def get_dashboard():
     db = get_supabase()
